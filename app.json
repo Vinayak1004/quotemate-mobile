@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "QuoteMate",
+    "slug": "quotemate",
+    "scheme": "quotemate",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": { "supportsTablet": true, "bundleIdentifier": "app.quotemate.client" },
+    "android": {
+      "package": "app.quotemate.client",
+      "adaptiveIcon": { "backgroundColor": "#ffffff" }
+    },
+    "plugins": ["expo-router", "expo-secure-store"],
+    "extra": {
+      "apiUrl": "http://192.168.1.2:4000"
+    }
+  }
+}
