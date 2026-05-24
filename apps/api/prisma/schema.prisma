@@ -1,0 +1,584 @@
+// QuoteMate — Prisma schema
+// Multi-tenant: every business table carries `orgId` FK. RLS enforced at DB layer
+// via a Postgres policy that reads current_setting('app.org_id').
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["fullTextSearch", "postgresqlExtensions"]
+}
+
+datasource db {
+  provider          = "postgresql"
+  url               = env("DATABASE_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
+  extensions        = [pgcrypto, citext, uuid_ossp(map: "uuid-ossp")]
+}
+
+// ─────────────────────────────────────────────────────────
+// Identity
+// ─────────────────────────────────────────────────────────
+
+model User {
+  id              String       @id @default(uuid()) @db.Uuid
+  email           String       @unique @db.Citext
+  passwordHash    String
+  fullName        String
+  avatarUrl       String?
+  emailVerifiedAt DateTime?
+  twoFactorSecret String?
+  lastLoginAt     DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  memberships     Membership[]
+  refreshTokens   RefreshToken[]
+  invitationsSent Invitation[] @relation("InvitedBy")
+}
+
+model RefreshToken {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  tokenHash   String   @unique
+  userAgent   String?
+  ip          String?
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  replacedBy  String?  @db.Uuid
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model PasswordReset {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+}
+
+model EmailVerification {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+}
+
+// ─────────────────────────────────────────────────────────
+// Tenancy
+// ─────────────────────────────────────────────────────────
+
+model Organization {
+  id              String           @id @default(uuid()) @db.Uuid
+  name            String
+  slug            String           @unique
+  country         String           // ISO-3166 alpha-2
+  currency        String           // ISO-4217
+  timezone        String           @default("UTC")
+  fiscalYearStart Int              @default(1)        // 1-12
+  locale          String           @default("en-US")
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  memberships     Membership[]
+  invitations     Invitation[]
+  businessProfile BusinessProfile?
+  subscription    Subscription?
+  clients         Client[]
+  products        Product[]
+  taxRates        TaxRate[]
+  quotations      Quotation[]
+  invoices        Invoice[]
+  payments        Payment[]
+  numberSequences NumberSequence[]
+  templates       DocumentTemplate[]
+  generatedDocs   GeneratedDocument[]
+  aiUsage         AiUsage[]
+  auditLogs       AuditLog[]
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  ACCOUNTANT
+  SALES
+  VIEWER
+}
+
+enum MembershipStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+}
+
+model Membership {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  orgId     String           @db.Uuid
+  role      Role             @default(VIEWER)
+  status    MembershipStatus @default(ACTIVE)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  org       Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, orgId])
+  @@index([orgId, role])
+}
+
+model Invitation {
+  id          String   @id @default(uuid()) @db.Uuid
+  orgId       String   @db.Uuid
+  email       String   @db.Citext
+  role        Role
+  tokenHash   String   @unique
+  invitedById String   @db.Uuid
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  invitedBy   User         @relation("InvitedBy", fields: [invitedById], references: [id])
+
+  @@index([orgId, email])
+}
+
+// ─────────────────────────────────────────────────────────
+// Business profile
+// ─────────────────────────────────────────────────────────
+
+model BusinessProfile {
+  orgId        String        @id @db.Uuid
+  legalName    String
+  tradeName    String?
+  taxId        String?       // VAT number, ABN, etc.
+  taxScheme    String?       // VAT_STD, VAT_FLAT, NONE
+  email        String?
+  phone        String?
+  websiteUrl   String?
+  addressLine1 String?
+  addressLine2 String?
+  city         String?
+  state        String?
+  postalCode   String?
+  country      String?
+  logoUrl      String?
+  signatureUrl String?
+
+  bankAccounts BankAccount[]
+  org          Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+}
+
+model BankAccount {
+  id            String  @id @default(uuid()) @db.Uuid
+  orgId         String  @db.Uuid
+  accountName   String
+  accountNumber String
+  iban          String?
+  swift         String?
+  bankName      String
+  bankAddress   String?
+  isDefault     Boolean @default(false)
+  createdAt     DateTime @default(now())
+
+  profile       BusinessProfile @relation(fields: [orgId], references: [orgId], onDelete: Cascade)
+
+  @@index([orgId])
+}
+
+// ─────────────────────────────────────────────────────────
+// Catalog
+// ─────────────────────────────────────────────────────────
+
+model TaxRate {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @db.Uuid
+  name      String                                       // "VAT 20%"
+  rate      Decimal  @db.Decimal(6, 3)                   // percentage
+  compound  Boolean  @default(false)
+  inclusive Boolean  @default(false)                     // prices include tax
+  archived  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  products  Product[]
+
+  @@index([orgId, archived])
+}
+
+model Product {
+  id          String   @id @default(uuid()) @db.Uuid
+  orgId       String   @db.Uuid
+  sku         String?
+  name        String
+  description String?
+  unit        String   @default("pcs")
+  unitPrice   Decimal  @db.Decimal(14, 4)
+  currency    String
+  hsnSac      String?
+  category    String?
+  taxRateId   String?  @db.Uuid
+  archived    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  taxRate     TaxRate?     @relation(fields: [taxRateId], references: [id])
+
+  @@unique([orgId, sku])
+  @@index([orgId, archived])
+  @@index([orgId, category])
+}
+
+// ─────────────────────────────────────────────────────────
+// CRM
+// ─────────────────────────────────────────────────────────
+
+model Client {
+  id              String      @id @default(uuid()) @db.Uuid
+  orgId           String      @db.Uuid
+  name            String
+  displayName     String?
+  email           String?     @db.Citext
+  phone           String?
+  taxId           String?
+  billingAddress  Json?
+  shippingAddress Json?
+  notes           String?
+  archived        Boolean     @default(false)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  org             Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  quotations      Quotation[]
+  invoices        Invoice[]
+
+  @@index([orgId, archived])
+  @@index([orgId, email])
+}
+
+// ─────────────────────────────────────────────────────────
+// Sales
+// ─────────────────────────────────────────────────────────
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  VIEWED
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CONVERTED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIAL
+  PAID
+  OVERDUE
+  VOID
+}
+
+model NumberSequence {
+  id          String   @id @default(uuid()) @db.Uuid
+  orgId       String   @db.Uuid
+  kind        String   // QUOTATION | INVOICE
+  prefix      String   @default("")
+  pattern     String   @default("{prefix}{yyyy}-{seq:5}")
+  nextValue   Int      @default(1)
+  resetPolicy String   @default("YEARLY")   // NEVER | YEARLY | MONTHLY
+  resetAt     DateTime?
+  updatedAt   DateTime @updatedAt
+
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, kind])
+}
+
+model Quotation {
+  id                 String           @id @default(uuid()) @db.Uuid
+  orgId              String           @db.Uuid
+  number             String
+  clientId           String           @db.Uuid
+  status             QuotationStatus  @default(DRAFT)
+  issueDate          DateTime         @db.Date
+  validUntil         DateTime         @db.Date
+  currency           String
+  exchangeRate       Decimal          @default(1) @db.Decimal(14, 6)
+  notes              String?
+  termsConditions    String?
+  subtotal           Decimal          @default(0) @db.Decimal(14, 2)
+  discountTotal      Decimal          @default(0) @db.Decimal(14, 2)
+  taxTotal           Decimal          @default(0) @db.Decimal(14, 2)
+  grandTotal         Decimal          @default(0) @db.Decimal(14, 2)
+  publicAccessToken  String?          @unique
+  convertedInvoiceId String?          @db.Uuid
+  createdById        String           @db.Uuid
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  org                Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  client             Client           @relation(fields: [clientId], references: [id])
+  items              QuotationItem[]
+  events             QuotationEvent[]
+
+  @@unique([orgId, number])
+  @@index([orgId, status])
+  @@index([orgId, clientId])
+  @@index([orgId, issueDate])
+}
+
+model QuotationItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  quotationId  String   @db.Uuid
+  productId    String?  @db.Uuid
+  name         String
+  description  String?
+  quantity     Decimal  @db.Decimal(14, 3)
+  unitPrice    Decimal  @db.Decimal(14, 4)
+  discountPct  Decimal  @default(0) @db.Decimal(6, 3)
+  taxRatePct   Decimal  @default(0) @db.Decimal(6, 3)
+  lineTotal    Decimal  @db.Decimal(14, 2)
+  position     Int
+
+  quotation    Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+
+  @@index([quotationId, position])
+}
+
+model QuotationEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  quotationId String   @db.Uuid
+  type        String   // CREATED, UPDATED, SENT, VIEWED, ACCEPTED, REJECTED, CONVERTED
+  actorId     String?  @db.Uuid
+  meta        Json?
+  createdAt   DateTime @default(now())
+
+  quotation   Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+
+  @@index([quotationId, createdAt])
+}
+
+model Invoice {
+  id                String        @id @default(uuid()) @db.Uuid
+  orgId             String        @db.Uuid
+  number            String
+  clientId          String        @db.Uuid
+  quotationId       String?       @db.Uuid
+  status            InvoiceStatus @default(DRAFT)
+  issueDate         DateTime      @db.Date
+  dueDate           DateTime      @db.Date
+  currency          String
+  exchangeRate      Decimal       @default(1) @db.Decimal(14, 6)
+  subtotal          Decimal       @default(0) @db.Decimal(14, 2)
+  discountTotal     Decimal       @default(0) @db.Decimal(14, 2)
+  taxTotal          Decimal       @default(0) @db.Decimal(14, 2)
+  grandTotal        Decimal       @default(0) @db.Decimal(14, 2)
+  amountPaid        Decimal       @default(0) @db.Decimal(14, 2)
+  notes             String?
+  termsConditions   String?
+  publicAccessToken String?       @unique
+  createdById       String        @db.Uuid
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  org               Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  client            Client        @relation(fields: [clientId], references: [id])
+  items             InvoiceItem[]
+  payments          Payment[]
+  events            InvoiceEvent[]
+
+  @@unique([orgId, number])
+  @@index([orgId, status, dueDate])
+  @@index([orgId, clientId])
+}
+
+model InvoiceItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  invoiceId    String   @db.Uuid
+  productId    String?  @db.Uuid
+  name         String
+  description  String?
+  quantity     Decimal  @db.Decimal(14, 3)
+  unitPrice    Decimal  @db.Decimal(14, 4)
+  discountPct  Decimal  @default(0) @db.Decimal(6, 3)
+  taxRatePct   Decimal  @default(0) @db.Decimal(6, 3)
+  lineTotal    Decimal  @db.Decimal(14, 2)
+  position     Int
+
+  invoice      Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId, position])
+}
+
+model InvoiceEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  invoiceId String   @db.Uuid
+  type      String
+  actorId   String?  @db.Uuid
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId, createdAt])
+}
+
+model Payment {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @db.Uuid
+  invoiceId String   @db.Uuid
+  amount    Decimal  @db.Decimal(14, 2)
+  currency  String
+  method    String   // CASH | BANK | CARD | STRIPE | OTHER
+  reference String?
+  paidAt    DateTime @db.Date
+  notes     String?
+  createdAt DateTime @default(now())
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  invoice   Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, paidAt])
+  @@index([invoiceId])
+}
+
+// ─────────────────────────────────────────────────────────
+// Documents
+// ─────────────────────────────────────────────────────────
+
+model DocumentTemplate {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String?  @db.Uuid          // null = system template
+  kind      String                       // QUOTATION | INVOICE
+  name      String
+  html      String                       // Handlebars
+  css       String
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  org       Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, kind])
+}
+
+model GeneratedDocument {
+  id         String   @id @default(uuid()) @db.Uuid
+  orgId      String   @db.Uuid
+  refType    String                       // QUOTATION | INVOICE
+  refId      String   @db.Uuid
+  templateId String   @db.Uuid
+  s3Key      String
+  sha256     String
+  bytes      Int
+  createdAt  DateTime @default(now())
+
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, refType, refId])
+}
+
+// ─────────────────────────────────────────────────────────
+// SaaS / Billing
+// ─────────────────────────────────────────────────────────
+
+model Plan {
+  id           String   @id                    // "free", "pro", "business"
+  name         String
+  priceMonthly Int                              // cents (USD)
+  priceYearly  Int
+  stripePriceMonthly String?
+  stripePriceYearly  String?
+  features     Json                             // limits & flags
+  isPublic     Boolean  @default(true)
+  sortOrder    Int      @default(0)
+
+  subscriptions Subscription[]
+}
+
+model Subscription {
+  orgId             String   @id @db.Uuid
+  planId            String
+  status            String                       // TRIALING | ACTIVE | PAST_DUE | CANCELED | INCOMPLETE
+  provider          String   @default("stripe")
+  providerCustomerId String?
+  providerSubId     String?
+  currentPeriodEnd  DateTime
+  cancelAt          DateTime?
+  trialEndsAt       DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  org               Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  plan              Plan         @relation(fields: [planId], references: [id])
+}
+
+// ─────────────────────────────────────────────────────────
+// AI
+// ─────────────────────────────────────────────────────────
+
+model AiUsage {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @db.Uuid
+  userId    String   @db.Uuid
+  feature   String   // QUOTATION_FROM_PROMPT | SUGGEST_PRODUCT | AUTOFILL
+  model     String
+  tokensIn  Int
+  tokensOut Int
+  costCents Int
+  latencyMs Int
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, createdAt])
+  @@index([orgId, feature])
+}
+
+// ─────────────────────────────────────────────────────────
+// Notifications
+// ─────────────────────────────────────────────────────────
+
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @db.Uuid
+  userId    String   @db.Uuid
+  type      String
+  title     String
+  body      String?
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId, readAt])
+}
+
+// ─────────────────────────────────────────────────────────
+// Audit
+// ─────────────────────────────────────────────────────────
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @db.Uuid
+  actorId   String?  @db.Uuid
+  action    String                                // e.g. "quotation.create"
+  entity    String
+  entityId  String
+  diff      Json?
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, entity, entityId])
+  @@index([orgId, createdAt])
+}

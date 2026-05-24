@@ -1,0 +1,25 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "target": "ES2022",
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "incremental": false,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "strictPropertyInitialization": false,
+    "noUncheckedIndexedAccess": false,
+    "paths": {
+      "@quotemate/shared-schemas": ["../../packages/shared-schemas/src/index.d.ts"],
+      "@quotemate/shared-types": ["../../packages/shared-types/src/index.d.ts"],
+      "@quotemate/utils": ["../../packages/utils/src/index.d.ts"],
+      "@quotemate/api-client": ["../../packages/api-client/src/index.d.ts"],
+      "@quotemate/ui-core": ["../../packages/ui-core/src/index.d.ts"],
+      "@quotemate/pdf-templates": ["../../packages/pdf-templates/src/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist", "test"]
+}

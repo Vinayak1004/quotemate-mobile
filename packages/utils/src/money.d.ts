@@ -1,0 +1,10 @@
+import Decimal from 'decimal.js';
+export type Money = string;
+export declare const d: (v: Decimal.Value) => Decimal;
+export declare const money: (v: Decimal.Value, scale?: number) => Money;
+export declare const add: (...vs: Decimal.Value[]) => Decimal;
+export declare const sub: (a: Decimal.Value, b: Decimal.Value) => Decimal;
+export declare const mul: (a: Decimal.Value, b: Decimal.Value) => Decimal;
+export declare const div: (a: Decimal.Value, b: Decimal.Value) => Decimal;
+export declare const pct: (v: Decimal.Value, percentage: Decimal.Value) => Decimal;
+export declare const formatMoney: (v: Decimal.Value, currency: string, locale?: string) => string;

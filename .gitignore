@@ -1,44 +1,38 @@
-# Dependencies
-node_modules/
-.pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
-
-# Expo / Metro
-.expo/
-.expo-shared/
-dist/
-web-build/
-
-# Native build artefacts
-ios/Pods/
-ios/build/
-android/build/
-android/app/build/
-android/.gradle/
-*.apk
-*.aab
-*.ipa
-
-# TypeScript
+node_modules
+.pnpm-store
+dist
+build
+.next
+.turbo
+coverage
 *.tsbuildinfo
+
+# Env
+.env
+.env.*.local
+!.env.example
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
 
 # Logs
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
+logs
 
-# Editor / OS
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
+# Prisma generated
+apps/api/prisma/generated
 
-# Env / secrets
-.env
-.env.local
-.env.*.local
+# Expo
+.expo
+.expo-shared
+
+# Native
+android/.gradle
+android/build
+ios/Pods
+
+# Docker volumes
+infra/.data

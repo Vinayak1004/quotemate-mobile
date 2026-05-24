@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "exactOptionalPropertyTypes": false,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "declaration": true,
+    "sourceMap": true,
+    "incremental": true,
+    "baseUrl": ".",
+    "paths": {
+      "@quotemate/shared-schemas": ["packages/shared-schemas/src/index.ts"],
+      "@quotemate/shared-types": ["packages/shared-types/src/index.ts"],
+      "@quotemate/utils": ["packages/utils/src/index.ts"],
+      "@quotemate/api-client": ["packages/api-client/src/index.ts"],
+      "@quotemate/ui-core": ["packages/ui-core/src/index.ts"],
+      "@quotemate/pdf-templates": ["packages/pdf-templates/src/index.ts"]
+    }
+  }
+}

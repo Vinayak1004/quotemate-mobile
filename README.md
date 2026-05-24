@@ -1,60 +1,104 @@
-# QuoteMate Mobile
+# QuoteMate
 
-Expo (React Native) client for QuoteMate — a quotations, invoices, and receipts SaaS. Built with expo-router, TanStack Query, axios, and react-hook-form.
+Full-stack quotations, invoices, and payment receipts SaaS. Monorepo containing:
+
+- **`apps/api`** — NestJS backend (REST API, Prisma ORM, JWT auth, multi-tenant org context)
+- **`apps/pdf-worker`** — Puppeteer-based PDF render service
+- **`apps/mobile`** — Expo (React Native) client used in Expo Go
+- **`packages/*`** — shared Zod schemas, utils, PDF templates
+- **`infra/`** — Docker Compose for local Postgres / Redis / MinIO / Mailpit, plus Terraform/k8s for deploy
+
+> The Next.js web dashboard (`apps/web` in the original monorepo) is **not** included in this repo.
 
 ## Features
 
-- Email/password login with per-organisation tenancy (multi-tenant ready)
-- Dashboard with revenue, outstanding, overdue, and conversion stats
-- **Clients** — create, browse, view timeline
-- **Products** — create with currency, unit, category
-- **Quotations** — create manually or by AI prompt (e.g. _"10 web design hours at 75 USD each"_); send, accept/reject, convert to invoice
-- **Invoices** — create from scratch or convert from quotation, edit drafts in-app, send, void, record payments
-- **Receipts** — auto-listed payments against invoices
-- **PDF templates** — pick between Classic, Modern, or Minimal for quotes/invoices; a dedicated Receipt template for payments. PDFs open in the device browser.
+- Email/password auth with refresh tokens, per-org tenancy, RBAC (Owner/Admin/Sales/Accountant)
+- Clients, products, taxes; cursor-paginated lists with full-text search
+- Quotations (Draft → Sent → Accepted/Rejected → Converted) with state machine + audit log
+- Invoices (Draft → Sent → Partial/Paid/Overdue/Void) with money-precise totals
+- **AI-assisted quotation drafting** via OpenAI function calling (prompt → line items)
+- Payments recorded against invoices, surfaced as receipts
+- PDFs rendered from Handlebars templates by a Puppeteer worker
+- **Selectable PDF templates** per-document: Classic, Modern, Minimal for quotes/invoices; Receipt for payments
+- Mobile app supports create flows, in-app editing of draft invoices, AI quotes, PDF preview
 
-## Requirements
+## Prerequisites
 
-- Node.js 20+
-- pnpm 9+ (or npm/yarn — `pnpm` is what this project was developed with)
-- [Expo Go](https://expo.dev/client) installed on your phone (iOS App Store / Google Play)
-- A reachable QuoteMate API instance (the NestJS backend — not included in this repo)
+- **Node.js** 20.11+
+- **pnpm** 9+ (`npm i -g pnpm`)
+- **Docker Desktop** running (for Postgres, Redis, MinIO, Mailpit)
+- **Expo Go** installed on your phone (iOS App Store / Google Play) — only if you want to test mobile
 
-## Setup
+## Quick start (backend + mobile)
 
 ```bash
+# 1. Install everything
 pnpm install
-```
 
-### Point the app at your API
+# 2. Bring up local infra (postgres, redis, minio, mailpit)
+pnpm docker:up
 
-The mobile app expects a QuoteMate API at the URL declared in [`app.json`](./app.json) under `expo.extra.apiUrl`. The default is `http://192.168.1.2:4000` (the original developer's LAN IP). **Change it to your API host before running:**
+# 3. Copy env template + fill in secrets
+cp .env.example .env
+# Edit .env:
+#   - Replace JWT_ACCESS_SECRET and JWT_REFRESH_SECRET with random strings (openssl rand -base64 48)
+#   - Add your OPENAI_API_KEY (only needed for AI quotation feature)
+#   - Leave the rest as-is for local dev
 
-```jsonc
-// app.json
-{
-  "expo": {
-    "extra": {
-      "apiUrl": "http://YOUR_API_HOST:4000"
-    }
-  }
-}
-```
+# Also create apps/api/.env with the same contents (NestJS reads from there too)
+cp .env apps/api/.env
 
-For local development, use your machine's LAN IP (not `localhost` — the phone needs to reach it over Wi-Fi).
+# 4. Run migrations, apply row-level security, seed demo data
+pnpm db:setup
 
-## Running on a phone (Expo Go)
-
-```bash
+# 5. Start everything (api on :4000, pdf-worker on :5000)
 pnpm dev
 ```
 
-This starts the Metro bundler. Your phone and computer must be on the **same Wi-Fi network**.
+Then the API is at <http://localhost:4000> (docs at `/docs`), MinIO console at <http://localhost:9001> (`minioadmin` / `minioadmin`), Mailpit at <http://localhost:8025>.
 
-- **Android:** open Expo Go → _Enter URL manually_ → type `exp://YOUR_PC_IP:8081` (or the URL Metro prints in the terminal).
-- **iOS:** open the Camera app and scan the QR code from the Metro terminal.
+## Running the mobile app in Expo Go
 
-If Metro crashes with "JavaScript heap out of memory" during a cold bundle build, increase Node's heap before starting:
+The mobile app and the backend must run on the **same Wi-Fi network** because Metro and the API are reached over LAN.
+
+```bash
+# 1. Find your dev machine's LAN IP (e.g. 192.168.1.50)
+# Windows:   ipconfig
+# macOS:     ifconfig | grep "inet "
+# Linux:     ip addr
+
+# 2. Point the mobile app at your API
+# Edit apps/mobile/app.json -> expo.extra.apiUrl
+{
+  "expo": {
+    "extra": {
+      "apiUrl": "http://YOUR_LAN_IP:4000"
+    }
+  }
+}
+
+# 3. Make MinIO reachable from the phone for PDF downloads
+# Edit .env (and apps/api/.env):
+S3_ENDPOINT=http://YOUR_LAN_IP:9000   # not localhost — phone can't reach localhost
+# Then restart the API
+
+# 4. Start Metro
+pnpm --filter @quotemate/mobile dev
+# (Or:  cd apps/mobile && pnpm dev)
+```
+
+Then on your phone:
+
+- **Android:** Expo Go → _Enter URL manually_ → `exp://YOUR_LAN_IP:8081`
+- **iOS:** open Camera app and scan the QR code Metro prints
+
+**Login (after `pnpm db:setup` seeded the demo):**
+- Email: `demo@quotemate.app`
+- Password: `Demo1234!`
+
+### Heap headroom for cold Metro builds
+
+Node's default heap (~4 GB) can OOM on the first cold bundle build. Before starting Metro:
 
 ```bash
 # macOS / Linux
@@ -62,46 +106,47 @@ export NODE_OPTIONS="--max-old-space-size=8192"
 
 # Windows PowerShell
 $env:NODE_OPTIONS = "--max-old-space-size=8192"
-
-pnpm dev
 ```
-
-## Default demo login
-
-If your API was seeded with the standard demo data:
-
-- Email: `demo@quotemate.app`
-- Password: `Demo1234!`
 
 ## Project structure
 
 ```
-app/                   expo-router routes
-  (auth)/login.tsx     Sign in screen
-  (tabs)/              Bottom-tab screens (dashboard, clients, products, quotations, invoices, receipts, more)
-  client/              Client detail + new
-  product/new.tsx      New product form
-  quotation/           Quotation detail / new (manual + AI)
-  invoice/             Invoice detail / new / edit
-  settings/            Settings + sign out
-components/            Reusable UI (PdfPicker)
-lib/                   api.ts (axios + auth header) · auth.ts (SecureStore) · errors.ts (API error decoder)
+apps/
+  api/              NestJS API (controllers, services, prisma schema)
+  pdf-worker/       Puppeteer + Fastify PDF renderer
+  mobile/           Expo (React Native) + expo-router
+packages/
+  shared-schemas/   Zod DTOs (source of truth for validation)
+  shared-types/     Generated TS types
+  api-client/       Generated OpenAPI client (web app would use this)
+  ui-core/          Cross-platform design tokens
+  pdf-templates/    Handlebars + CSS templates (classic / modern / minimal / receipt)
+  utils/            Money, tax, date helpers
+infra/
+  docker-compose.yml         Postgres, Redis, MinIO, Mailpit
+  docker/                    Per-app Dockerfiles
+  terraform/                 AWS deploy (RDS, ECS, S3, CloudFront)
+  RUNBOOK.md
 ```
 
-## API endpoints used
+## Useful scripts
 
-| Endpoint | Purpose |
-| --- | --- |
-| `POST /v1/auth/login` · `POST /v1/auth/logout` | Auth |
-| `GET/POST /v1/clients` · `GET /v1/clients/:id/timeline` | Clients |
-| `GET/POST /v1/products` | Products |
-| `GET/POST/PATCH /v1/quotations` · `/send` `/accept` `/reject` `/convert-to-invoice` | Quotations |
-| `GET/POST/PATCH /v1/invoices` · `/send` `/void` · `GET /v1/invoices/:id/pdf?templateId=` | Invoices |
-| `GET/POST /v1/payments` · `GET /v1/payments/:id/receipt?templateId=` | Payments / Receipts |
-| `GET /v1/pdf-templates` | List available PDF templates |
-| `POST /v1/ai/quotations/generate` | AI-assisted quotation drafting |
-| `GET /v1/analytics/overview` | Dashboard stats |
+```bash
+pnpm dev              # turbo run dev --parallel (api + pdf-worker)
+pnpm docker:up        # start postgres/redis/minio/mailpit
+pnpm docker:down      # stop them
+pnpm db:setup         # migrate + apply RLS + seed
+pnpm db:reset         # wipe + reseed
+pnpm db:studio        # open prisma studio (DB browser)
+pnpm typecheck        # tsc across all packages
+pnpm lint
+pnpm test
+```
 
-## Contributing
+## Notes for collaborators
 
-Pull requests welcome. Keep changes mobile-only — backend changes should land in the main QuoteMate API repo.
+- **Do not commit `.env`** — `.gitignore` excludes it. Only `.env.example` (placeholders) is tracked.
+- **Rotate JWT secrets and OpenAI keys** per environment; never share them.
+- **Expo Go SDK 54** required on the phone; older Expo Go versions will reject the project.
+- **MinIO endpoint must be LAN-reachable** for the mobile app's "Download PDF" to work — set `S3_ENDPOINT` to your LAN IP, not `localhost`.
+- After switching the API URL or backend, **sign out in the mobile app** (Settings → Sign out) before signing in again — stale JWTs in SecureStore otherwise cause silent 401s.
